@@ -135,17 +135,6 @@
       color: #0c4a6e;
     }
 
-    .title-input {
-      width: 100%;
-      padding: 8px 10px;
-      border: 1px solid #93c5fd;
-      border-radius: 6px;
-      font-size: 14px;
-      font-weight: 700;
-      margin-bottom: 10px;
-      background-color: #ffffff;
-    }
-
     .toolbar {
       display: flex;
       flex-wrap: wrap;
@@ -191,6 +180,25 @@
       padding: 1px;
     }
 
+    .rich-title-editor {
+      min-height: 38px;
+      background-color: #ffffff;
+      border: 1px solid #93c5fd;
+      border-radius: 6px;
+      padding: 7px 10px;
+      font-size: 15px;
+      font-weight: 700;
+      outline: none;
+      margin-bottom: 8px;
+      word-break: break-word;
+    }
+
+    .rich-title-editor:empty:before {
+      content: "タイトル（任意・書式設定可）";
+      color: #94a3b8;
+      font-weight: 400;
+    }
+
     .rich-editor {
       min-height: 120px;
       background-color: #ffffff;
@@ -201,6 +209,7 @@
       outline: none;
       overflow-y: auto;
       margin-bottom: 10px;
+      word-break: break-word;
     }
 
     .rich-editor:empty:before {
@@ -247,10 +256,17 @@
       font-weight: 700;
     }
 
+    .notice-updated {
+      font-weight: 400;
+      color: #475569;
+      margin-left: 6px;
+    }
+
     .notice-title {
       font-size: 16px;
       font-weight: 700;
       color: #0f172a;
+      word-break: break-word;
     }
 
     .notice-controls {
@@ -289,11 +305,11 @@
 
     <div id="editorPanel" class="editor-panel">
       <div id="editorModeLabel" class="editor-label">新規お知らせ作成</div>
-      <input id="noticeTitleInput" class="title-input" type="text" placeholder="タイトル（任意）" />
       <div class="toolbar">
         <button type="button" class="tool-btn" data-cmd="bold" style="font-weight:bold;">太字</button>
         <button type="button" class="tool-btn" data-cmd="italic" style="font-style:italic;">斜線</button>
         <button type="button" class="tool-btn" data-cmd="underline" style="text-decoration:underline;">下線</button>
+        <button type="button" class="tool-btn" data-cmd="strikeThrough" style="text-decoration:line-through;">取り消し線</button>
         <select id="fontSizeSelect" class="tool-select" title="文字サイズ">
           <option value="">文字サイズ</option>
           <option value="2">小</option>
@@ -307,6 +323,7 @@
           <input id="fontColorInput" class="tool-color" type="color" value="#0f172a" />
         </label>
       </div>
+      <div id="richTitleEditor" class="rich-title-editor" contenteditable="true"></div>
       <div id="richEditor" class="rich-editor" contenteditable="true"></div>
       <div class="editor-actions">
         <button id="cancelEditBtn" class="btn-secondary" type="button">キャンセル</button>
@@ -330,6 +347,7 @@
       let enteredCode = "";
       let editingId = null;
       let noticesCache = [];
+      let activeEditor = null;
 
       const openAddBtn = document.getElementById("openAddBtn");
       const authBox = document.getElementById("authBox");
@@ -340,13 +358,31 @@
 
       const editorPanel = document.getElementById("editorPanel");
       const editorModeLabel = document.getElementById("editorModeLabel");
-      const noticeTitleInput = document.getElementById("noticeTitleInput");
+      const richTitleEditor = document.getElementById("richTitleEditor");
       const richEditor = document.getElementById("richEditor");
       const fontSizeSelect = document.getElementById("fontSizeSelect");
       const fontColorInput = document.getElementById("fontColorInput");
       const cancelEditBtn = document.getElementById("cancelEditBtn");
       const postNoticeBtn = document.getElementById("postNoticeBtn");
       const noticeList = document.getElementById("noticeList");
+
+      activeEditor = richEditor;
+
+      richTitleEditor.addEventListener("focus", () => {
+        activeEditor = richTitleEditor;
+      });
+
+      richEditor.addEventListener("focus", () => {
+        activeEditor = richEditor;
+      });
+
+      // タイトル欄でEnterキーを押したら改行せず本文欄へ移動
+      richTitleEditor.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          richEditor.focus();
+        }
+      });
 
       function formatDate(isoStr) {
         const d = new Date(isoStr);
@@ -364,7 +400,7 @@
           e.preventDefault();
           const cmd = btn.getAttribute("data-cmd");
           document.execCommand(cmd, false, null);
-          richEditor.focus();
+          if (activeEditor) activeEditor.focus();
         });
       });
 
@@ -372,12 +408,12 @@
         if (!fontSizeSelect.value) return;
         document.execCommand("fontSize", false, fontSizeSelect.value);
         fontSizeSelect.value = "";
-        richEditor.focus();
+        if (activeEditor) activeEditor.focus();
       });
 
       fontColorInput.addEventListener("input", () => {
         document.execCommand("foreColor", false, fontColorInput.value);
-        richEditor.focus();
+        if (activeEditor) activeEditor.focus();
       });
 
       openAddBtn.addEventListener("click", () => {
@@ -419,7 +455,7 @@
         editingId = null;
         editorModeLabel.textContent = "新規お知らせ作成";
         postNoticeBtn.textContent = "投稿する";
-        noticeTitleInput.value = "";
+        richTitleEditor.innerHTML = "";
         richEditor.innerHTML = "";
         editorPanel.classList.add("active");
         richEditor.focus();
@@ -429,7 +465,7 @@
         editingId = item.id;
         editorModeLabel.textContent = "お知らせを編集";
         postNoticeBtn.textContent = "更新する";
-        noticeTitleInput.value = item.title || "";
+        richTitleEditor.innerHTML = item.title || "";
         richEditor.innerHTML = item.content_html || "";
         editorPanel.classList.add("active");
         window.scrollTo({ top: 0, behavior: "smooth" });
@@ -443,7 +479,7 @@
 
       async function fetchNotices() {
         try {
-          const url = `${SUPABASE_URL}/rest/v1/${TABLE_NAME}?select=id,title,content_html,created_at&order=created_at.desc`;
+          const url = `${SUPABASE_URL}/rest/v1/${TABLE_NAME}?select=id,title,content_html,created_at,updated_at&order=created_at.desc`;
           const res = await fetch(url, {
             headers: {
               apikey: SUPABASE_KEY,
@@ -460,7 +496,8 @@
 
       postNoticeBtn.addEventListener("click", async () => {
         if (!isAuthenticated) return;
-        const title = noticeTitleInput.value.trim();
+        const titlePlain = richTitleEditor.textContent.trim();
+        const titleHtml = titlePlain ? richTitleEditor.innerHTML.trim() : "";
         const contentHtml = richEditor.innerHTML.trim();
         const plainText = richEditor.textContent.trim();
 
@@ -484,19 +521,22 @@
               method: "PATCH",
               headers: writeHeaders,
               body: JSON.stringify({
-                title,
+                title: titleHtml,
                 content_html: contentHtml,
                 updated_at: new Date().toISOString()
               })
             });
             if (!res.ok) throw new Error("更新失敗");
           } else {
+            const nowIso = new Date().toISOString();
             const res = await fetch(`${SUPABASE_URL}/rest/v1/${TABLE_NAME}`, {
               method: "POST",
               headers: writeHeaders,
               body: JSON.stringify({
-                title,
-                content_html: contentHtml
+                title: titleHtml,
+                content_html: contentHtml,
+                created_at: nowIso,
+                updated_at: nowIso
               })
             });
             if (!res.ok) throw new Error("投稿失敗");
@@ -550,13 +590,29 @@
 
           const dateEl = document.createElement("div");
           dateEl.className = "notice-date";
-          dateEl.textContent = formatDate(item.created_at);
+          const createdFormatted = formatDate(item.created_at);
+          dateEl.textContent = createdFormatted;
+
+          if (item.updated_at) {
+            const cTime = new Date(item.created_at).getTime();
+            const uTime = new Date(item.updated_at).getTime();
+            if (!isNaN(cTime) && !isNaN(uTime) && uTime - cTime > 1000) {
+              const updatedFormatted = formatDate(item.updated_at);
+              if (updatedFormatted) {
+                const updatedSpan = document.createElement("span");
+                updatedSpan.className = "notice-updated";
+                updatedSpan.textContent = `(最終更新日:${updatedFormatted})`;
+                dateEl.appendChild(updatedSpan);
+              }
+            }
+          }
+
           meta.appendChild(dateEl);
 
           if (item.title) {
             const titleEl = document.createElement("div");
             titleEl.className = "notice-title";
-            titleEl.textContent = item.title;
+            titleEl.innerHTML = item.title;
             meta.appendChild(titleEl);
           }
 
