@@ -4,6 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>お知らせ</title>
+  <!-- HTML表示時の安全性を高めるライブラリ -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.1.6/purify.min.js"></script>
   <style>
     * {
       box-sizing: border-box;
@@ -52,6 +54,11 @@
 
     .btn-primary:hover {
       background-color: #0369a1;
+    }
+
+    .btn-primary:disabled {
+      background-color: #7dd3fc;
+      cursor: not-allowed;
     }
 
     .btn-secondary {
@@ -340,7 +347,6 @@
     (() => {
       const SUPABASE_URL = "https://nqfrmceiwchaeyjlgvil.supabase.co";
       const SUPABASE_KEY = "sb_publishable_zvWjyDspvXIOt4tJY5cEwA_lsMmw5rs";
-      const ACCESS_CODE = "51623-09A6q-62261055";
       const TABLE_NAME = "official_notices";
 
       let isAuthenticated = false;
@@ -376,7 +382,6 @@
         activeEditor = richEditor;
       });
 
-      // タイトル欄でEnterキーを押したら改行せず本文欄へ移動
       richTitleEditor.addEventListener("keydown", (e) => {
         if (e.key === "Enter") {
           e.preventDefault();
@@ -393,6 +398,13 @@
         const hh = String(d.getHours()).padStart(2, "0");
         const mm = String(d.getMinutes()).padStart(2, "0");
         return `${y}/${m}/${day} ${hh}:${mm}`;
+      }
+
+      function sanitizeHtml(dirtyHtml) {
+        if (window.DOMPurify) {
+          return DOMPurify.sanitize(dirtyHtml);
+        }
+        return dirtyHtml;
       }
 
       document.querySelectorAll(".tool-btn[data-cmd]").forEach(btn => {
@@ -432,17 +444,41 @@
         authError.textContent = "";
       });
 
-      function verifyCode() {
+      // Supabase側のRPC関数にコードを送信して答え合わせをする
+      async function verifyCode() {
         const val = codeInput.value.trim();
-        if (val === ACCESS_CODE) {
-          isAuthenticated = true;
-          enteredCode = val;
-          authBox.classList.remove("active");
-          authError.textContent = "";
-          renderNotices();
-          openEditorForNew();
-        } else {
-          authError.textContent = "コードが正しくありません";
+        if (!val) return;
+
+        authSubmitBtn.disabled = true;
+        authError.textContent = "";
+
+        try {
+          const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/verify_admin_code`, {
+            method: "POST",
+            headers: {
+              apikey: SUPABASE_KEY,
+              Authorization: `Bearer ${SUPABASE_KEY}`,
+              "Content-Type": "application/json"
+            },
+            body: JSON.stringify({ input_code: val })
+          });
+
+          if (!res.ok) throw new Error("通信エラー");
+          const isValid = await res.json();
+
+          if (isValid === true) {
+            isAuthenticated = true;
+            enteredCode = val;
+            authBox.classList.remove("active");
+            renderNotices();
+            openEditorForNew();
+          } else {
+            authError.textContent = "コードが正しくありません";
+          }
+        } catch (err) {
+          authError.textContent = "認証通信に失敗しました";
+        } finally {
+          authSubmitBtn.disabled = false;
         }
       }
 
@@ -465,8 +501,8 @@
         editingId = item.id;
         editorModeLabel.textContent = "お知らせを編集";
         postNoticeBtn.textContent = "更新する";
-        richTitleEditor.innerHTML = item.title || "";
-        richEditor.innerHTML = item.content_html || "";
+        richTitleEditor.innerHTML = sanitizeHtml(item.title || "");
+        richEditor.innerHTML = sanitizeHtml(item.content_html || "");
         editorPanel.classList.add("active");
         window.scrollTo({ top: 0, behavior: "smooth" });
         richEditor.focus();
@@ -508,45 +544,31 @@
 
         postNoticeBtn.disabled = true;
         try {
-          const writeHeaders = {
-            apikey: SUPABASE_KEY,
-            Authorization: `Bearer ${SUPABASE_KEY}`,
-            "Content-Type": "application/json",
-            "x-admin-code": enteredCode,
-            Prefer: "return=minimal"
+          const payload = {
+            input_code: enteredCode,
+            action_type: editingId !== null ? "update" : "insert",
+            notice_id: editingId,
+            notice_title: titleHtml,
+            notice_content: contentHtml
           };
 
-          if (editingId !== null) {
-            const res = await fetch(`${SUPABASE_URL}/rest/v1/${TABLE_NAME}?id=eq.${editingId}`, {
-              method: "PATCH",
-              headers: writeHeaders,
-              body: JSON.stringify({
-                title: titleHtml,
-                content_html: contentHtml,
-                updated_at: new Date().toISOString()
-              })
-            });
-            if (!res.ok) throw new Error("更新失敗");
-          } else {
-            const nowIso = new Date().toISOString();
-            const res = await fetch(`${SUPABASE_URL}/rest/v1/${TABLE_NAME}`, {
-              method: "POST",
-              headers: writeHeaders,
-              body: JSON.stringify({
-                title: titleHtml,
-                content_html: contentHtml,
-                created_at: nowIso,
-                updated_at: nowIso
-              })
-            });
-            if (!res.ok) throw new Error("投稿失敗");
-          }
+          const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/manage_notice`, {
+            method: "POST",
+            headers: {
+              apikey: SUPABASE_KEY,
+              Authorization: `Bearer ${SUPABASE_KEY}`,
+              "Content-Type": "application/json"
+            },
+            body: JSON.stringify(payload)
+          });
+
+          if (!res.ok) throw new Error("保存失敗");
 
           editingId = null;
           editorPanel.classList.remove("active");
           await fetchNotices();
         } catch (err) {
-          alert("保存に失敗しました。Supabaseのテーブル設定を確認してください。");
+          alert("保存に失敗しました。管理コードまたはSupabaseの関数設定を確認してください。");
         } finally {
           postNoticeBtn.disabled = false;
         }
@@ -556,14 +578,20 @@
         if (!isAuthenticated) return;
         if (!confirm("このお知らせを削除しますか？")) return;
         try {
-          const res = await fetch(`${SUPABASE_URL}/rest/v1/${TABLE_NAME}?id=eq.${id}`, {
-            method: "DELETE",
+          const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/manage_notice`, {
+            method: "POST",
             headers: {
               apikey: SUPABASE_KEY,
               Authorization: `Bearer ${SUPABASE_KEY}`,
-              "x-admin-code": enteredCode
-            }
+              "Content-Type": "application/json"
+            },
+            body: JSON.stringify({
+              input_code: enteredCode,
+              action_type: "delete",
+              notice_id: id
+            })
           });
+
           if (!res.ok) throw new Error("削除失敗");
           await fetchNotices();
         } catch (err) {
@@ -612,7 +640,7 @@
           if (item.title) {
             const titleEl = document.createElement("div");
             titleEl.className = "notice-title";
-            titleEl.innerHTML = item.title;
+            titleEl.innerHTML = sanitizeHtml(item.title);
             meta.appendChild(titleEl);
           }
 
@@ -641,7 +669,7 @@
 
           const body = document.createElement("div");
           body.className = "notice-body";
-          body.innerHTML = item.content_html || "";
+          body.innerHTML = sanitizeHtml(item.content_html || "");
 
           card.appendChild(top);
           card.appendChild(body);
